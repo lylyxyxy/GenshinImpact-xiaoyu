@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>枭羽99</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000000;
+            font-family: "Microsoft YaHei", sans-serif;
+        }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ffffff;
+            font-size: 20px;
+            letter-spacing: 2px;
+            pointer-events: none;
+            z-index: 999;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+        }
+        canvas {
+            display: block;
+        }
+    </style>
+    <!-- 配置 Three.js 的导入映射 (Import Map) -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="loading">正在凝聚星系...</div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // 场景、相机与渲染器初始化
+        const scene = new THREE.Scene();
+        // 调整相机初始位置
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 1000);
+        camera.position.set(0, 10, 110); 
+
+        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        // 控制器设置（设置最小距离以防穿模进入星球内部）
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 50; // 核心：限制最小观察距离
+        controls.maxDistance = 250;
+
+        // 后期泛光特效 (Bloom) - 【关键修改：大幅降低泛光强度，解决过亮过曝】
+        const renderScene = new RenderPass(scene, camera);
+        const bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            0.6,  // 原1.8 → 0.6，大幅降低发光强度
+            0.3,  // 原0.5 → 0.3，缩小发光扩散半径
+            0.25  // 原0.1 → 0.25，提高发光阈值，过滤微弱发光
+        );
+        const composer = new EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(bloomPass);
+
+        // 创建发光粒子纹理 - 【关键修改：降低纹理亮度、弱化渐变高光】
+        function createParticleTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32;
+            canvas.height = 32;
+            const ctx = canvas.getContext('2d');
+            const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+            gradient.addColorStop(0, 'rgba(255,255,255,0.6)'); // 原1 → 0.6，降低中心亮度
+            gradient.addColorStop(0.2, 'rgba(255,255,255,0.4)'); // 原0.8 → 0.4
+            gradient.addColorStop(0.5, 'rgba(255,255,255,0.1)'); // 原0.2 → 0.1
+            gradient.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 32, 32);
+            return new THREE.CanvasTexture(canvas);
+        }
+        const particleTexture = createParticleTexture();
+
+        // 材质配置 - 【关键修改：弱化叠加发光、微调粒子大小】
+        const baseMaterial = new THREE.PointsMaterial({
+            size: 0.55, // 原0.6，略微缩小粒子
+            map: particleTexture,
+            transparent: true,
+            blending: THREE.NormalBlending, // 原AdditiveBlending（叠加发光）→ 普通混合，彻底解决叠加过亮
+            depthWrite: false,
+            vertexColors: true,
+            opacity: 0.85 // 新增透明度，整体调暗粒子
+        });
+
+        // ----------------------------------------------------
+        // 1. 构建绚丽的星系爱心 (紫色 + 冰银色)
+        // ----------------------------------------------------
+        const heartGroup = new THREE.Group();
+        const heartParticles = 60000;
+        const heartGeometry = new THREE.BufferGeometry();
+        const heartPositions = new Float32Array(heartParticles * 3);
+        const heartColors = new Float32Array(heartParticles * 3);
+
+        const colorPurple = new THREE.Color(0x9b30ff); // 紫色
+        const colorSilver = new THREE.Color(0xdceeff); // 冰银色
+
+        for (let i = 0; i < heartParticles; i++) {
+            const t = Math.random() * Math.PI * 2;
+            // 密度函数，让中心更密集
+            const u = Math.pow(Math.random(), 0.6); 
+            
+            // 爱心数学公式
+            let hx = 16 * Math.pow(Math.sin(t), 3);
+            let hy = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+
+            const scale = 1.3;
+            hx *= scale * u;
+            hy *= scale * u;
+
+            // 增加 Z 轴厚度和随机扰动
+            const noise = (1 - u) * 4; 
+            const nx = (Math.random() - 0.5) * noise;
+            const ny = (Math.random() - 0.5) * noise;
+            const nz = (Math.random() - 0.5) * noise * 6 + (Math.random() - 0.5) * 4;
+
+            heartPositions[i*3] = hx + nx;
+            heartPositions[i*3+1] = hy + ny;
+            heartPositions[i*3+2] = nz;
+
+            // 混合紫色和冰银色
+            const mixColor = new THREE.Color().copy(colorPurple).lerp(colorSilver, Math.random());
+            heartColors[i*3] = mixColor.r;
+            heartColors[i*3+1] = mixColor.g;
+            heartColors[i*3+2] = mixColor.b;
+        }
+        heartGeometry.setAttribute('position', new THREE.BufferAttribute(heartPositions, 3));
+        heartGeometry.setAttribute('color', new THREE.BufferAttribute(heartColors, 3));
+        const heartPoints = new THREE.Points(heartGeometry, baseMaterial);
+        heartGroup.add(heartPoints);
+        scene.add(heartGroup);
+
+        // ----------------------------------------------------
+        // 2. 构建双层星环 (白蓝色)
+        // ----------------------------------------------------
+        const ringsGroup = new THREE.Group();
+        const ringParticles = 30000;
+        const ringGeometry = new THREE.BufferGeometry();
+        const ringPositions = new Float32Array(ringParticles * 3);
+        const ringColors = new Float32Array(ringParticles * 3);
+
+        const colorWhiteBlue = new THREE.Color(0x87cefa); // 白蓝
+        const colorWhite = new THREE.Color(0xffffff);
+
+        for (let i = 0; i < ringParticles; i++) {
+            // 分成两个环
+            const isInnerRing = i < ringParticles / 2;
+            const baseRadius = isInnerRing ? 38 : 48; // 两个环的半径
+            const width = isInnerRing ? 2 : 1.5;
+
+            const theta = Math.random() * Math.PI * 2;
+            const r = baseRadius + (Math.random() - 0.5) * width * 3;
+
+            const rx = r * Math.cos(theta);
+            const rz = r * Math.sin(theta);
+            const ry = (Math.random() - 0.5) * 1.5; // 让环扁平
+
+            ringPositions[i*3] = rx;
+            ringPositions[i*3+1] = ry;
+            ringPositions[i*3+2] = rz;
+
+            const c = new THREE.Color().copy(colorWhiteBlue).lerp(colorWhite, Math.random());
+            ringColors[i*3] = c.r;
+            ringColors[i*3+1] = c.g;
+            ringColors[i*3+2] = c.b;
+        }
+        ringGeometry.setAttribute('position', new THREE.BufferAttribute(ringPositions, 3));
+        ringGeometry.setAttribute('color', new THREE.BufferAttribute(ringColors, 3));
+        const ringPoints = new THREE.Points(ringGeometry, baseMaterial);
+        ringsGroup.add(ringPoints);
+        
+        // 让星环稍微倾斜一下，视觉效果更好
+        ringsGroup.rotation.x = Math.PI / 4;
+        ringsGroup.rotation.y = Math.PI / 8;
+        scene.add(ringsGroup);
+
+        // ----------------------------------------------------
+        // 3. 构建 3D 粒子文字 ("枭羽99")
+        // 使用 2D Canvas 画文字获取像素，从而生成 3D 粒子
+        // ----------------------------------------------------
+        const textGroup = new THREE.Group();
+        
+        const canvas = document.createElement('canvas');
+        canvas.width = 800;
+        canvas.height = 200;
+        const ctx = canvas.getContext('2d');
+        ctx.font = 'bold 120px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        
+        // 绘制三色文字
+        // "枭" 红色
+        ctx.fillStyle = '#ff0000';
+        ctx.fillText('枭', 200, 100);
+        // "羽" 淡蓝色
+        ctx.fillStyle = '#00bfff';
+        ctx.fillText('羽', 400, 100);
+        // "99" 粉红色
+        ctx.fillStyle = '#ff1493';
+        ctx.fillText('99', 610, 100);
+
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const textPositions = [];
+        const textColors = [];
+
+        for (let y = 0; y < canvas.height; y += 1) {
+            for (let x = 0; x < canvas.width; x += 1) {
+                const idx = (y * canvas.width + x) * 4;
+                const alpha = imgData[idx + 3];
+
+                // 如果像素不透明
+                if (alpha > 50) {
+                    const r = imgData[idx] / 255;
+                    const g = imgData[idx + 1] / 255;
+                    const b = imgData[idx + 2] / 255;
+
+                    // 为了让文字更有立体感，每个像素生成几个带有景深差的粒子
+                    for (let p = 0; p < 3; p++) {
+                        // 居中映射到 3D 坐标系 (缩小 0.08 倍)
+                        const px = (x - canvas.width / 2) * 0.08 + (Math.random() - 0.5) * 0.1;
+                        const py = -(y - canvas.height / 2) * 0.08 + (Math.random() - 0.5) * 0.1;
+                        const pz = (Math.random() - 0.5) * 2;
+
+                        textPositions.push(px, py, pz);
+                        textColors.push(r, g, b);
+                    }
+                }
+            }
+        }
+
+        const textGeometry = new THREE.BufferGeometry();
+        textGeometry.setAttribute('position', new THREE.Float32BufferAttribute(textPositions, 3));
+        textGeometry.setAttribute('color', new THREE.Float32BufferAttribute(textColors, 3));
+        
+        const textMaterial = baseMaterial.clone();
+        textMaterial.size = 0.4; // 字体粒子稍小一点，更细腻
+        textMaterial.opacity = 0.8; // 单独调低文字粒子透明度
+        const textPoints = new THREE.Points(textGeometry, textMaterial);
+        
+        textGroup.add(textPoints);
+        // 放置在爱心星球前方
+        textGroup.position.set(0, -2, 40); 
+        scene.add(textGroup);
+
+        // 隐藏加载动画
+        document.getElementById('loading').style.display = 'none';
+
+        // ----------------------------------------------------
+        // 4. 动画循环与自适应
+        // ----------------------------------------------------
+        window.addEventListener('resize', onWindowResize, false);
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = clock.getDelta();
+
+            // 爱心自动缓慢旋转
+            heartGroup.rotation.y += 0.005;
+            heartGroup.rotation.z = Math.sin(clock.getElapsedTime() * 0.5) * 0.1; // 微微律动感
+
+            // 星环向反方向旋转
+            ringsGroup.rotation.y -= 0.003;
+            ringsGroup.rotation.z += 0.001;
+
+            // 粒子文字在其轴心自动旋转
+            textGroup.rotation.y += 0.012; 
+
+            // 更新控制器
+            controls.update();
+
+            // 使用泛光 composer 渲染场景
+            composer.render();
+        }
+
+        animate();
+    </script>
+</body>
+</html>
